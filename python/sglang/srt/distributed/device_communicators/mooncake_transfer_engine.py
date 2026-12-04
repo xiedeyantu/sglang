@@ -16,6 +16,7 @@ from sglang.srt.runtime_context import (
     get_memory,
 )
 from sglang.srt.utils.common import run_with_deadline
+from sglang.srt.utils.device import get_device_module, is_npu
 from sglang.srt.utils.network import NetworkAddress, get_free_port, get_local_ip_auto
 
 if TYPE_CHECKING:
@@ -228,13 +229,19 @@ class MooncakeTransferEngine(KVTransferEngine):
             # Default is "rdma"; set MOONCAKE_PROTOCOL=efa on AWS EFA hardware.
             protocol = envs.MOONCAKE_PROTOCOL.get()
 
-        ret_value = run_with_deadline(
-            lambda: self.engine.initialize(
+        def initialize_engine():
+            # Ascend Direct reads the device context of the deadline thread.
+            if protocol == "ascend" and is_npu():
+                get_device_module().set_device(self.gpu_id)
+            return self.engine.initialize(
                 hostname,
                 "P2PHANDSHAKE",
                 protocol,
                 device_name if device_name is not None else "",
-            ),
+            )
+
+        ret_value = run_with_deadline(
+            initialize_engine,
             timeout_s=envs.SGLANG_DISAGGREGATION_ENGINE_INIT_TIMEOUT.get(),
             what=f"Mooncake TransferEngine.initialize({hostname!r}, {protocol!r}, {device_name!r})",
         )
